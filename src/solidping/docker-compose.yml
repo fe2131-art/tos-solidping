@@ -1,0 +1,124 @@
+# ============================================================
+# SolidPing 0.75.0 for TOS 7 (#1072)
+# - Upstream: https://github.com/solidping/solidping
+#   (AGPL-3.0, see upstream-LICENSE.txt; gh API agrees,
+#   LICENSE text itself settles it).
+#   Image definition is the upstream repo itself (Dockerfile
+#   at the repo root; the upstream compose file is a
+#   production PostgreSQL setup -- this package uses the
+#   README quick start instead: a single container with
+#   SQLite).
+# - Image: fclairamb/solidping:0.75.0 on Docker Hub.
+#   Measured via the Hub + registry APIs on 2026-12-23: amd64
+#   125,037,404 B
+#   sha256:8f52b44ea68849a5b9be7d1f9ea17afa50d03a759c52947e6cd71f478890073b,
+#   arm64 117,021,078 B
+#   sha256:fd62c34d81361c93e502fceb3a32cab334c25822fc8b6dc8ea29ce18254df3b9;
+#   manifest index sha256:cc7c3ea8fc7418911d982ac9143033de6e57d7632190c73943c8ab7f43d03a0d.
+#   The version tag 0.75.0 is pinned; latest is prohibited.
+#   Tag 0.75 is the same digest, but 0.75.0 is the exact
+#   version pin (0.75 is a floating minor tag).
+#   NOTE: the upstream compose file uses the GHCR image
+#   (ghcr.io/fclairamb/solidping:latest). This package uses
+#   the Docker Hub image in the author's own namespace
+#   instead (Docker Hub is required); the image labels
+#   (version 0.75.0, licenses AGPL-3.0, source
+#   https://github.com/solidping/solidping, revision
+#   573f6ee96017351b9a88fed87c1a6f3ac9ea1149) match the
+#   upstream release v0.75.0.
+# - License: AGPL-3.0 (LICENSE, 34,522 B,
+#   sha256 4df3c306dddaaf4baffdff5ca820cc679ac8cd6dc263c6a74517783e42fa7a3b;
+#   the canonical AGPL-3.0 text, one trailing newline short
+#   of the nexbooks copy).
+# - Single container, one published port: Web UI on 4000
+#   inside, 19687 on the NAS (the x-app-meta web port). Plain
+#   HTTP, no TLS. SQLite (solidping.db) in /data, uploads in
+#   /data/files, encryption key in /data/encryption.key.
+#   No external DB or service.
+# - Non-root: the image already runs as USER 65532:65532
+#   (distroless base-debian13:nonroot); there is no
+#   entrypoint script and no root operation anywhere in the
+#   image. The stock ENTRYPOINT ["/app/solidping", "serve"]
+#   is used unchanged. There is NO shell in the image, so
+#   no wrapper entrypoint is possible: the D18 residual
+#   risk (review lab creating appdata root-owned, so
+#   /data is not writable for uid 65532) is the same shape
+#   as speedketchup #1071 -- the binary fails fast at
+#   startup with "SolidPing (uid 65532, gid 65532) cannot
+#   write to /data" (checkDataDirWritable, see
+#   research/terramaster-apps-1072.md section 4) and the
+#   package relies on the TOS installer's chown (Loki #107
+#   precedent). No capabilities are added, no privileged,
+#   no host network, no docker.sock.
+# - Auth (S4): there are NO fixed default credentials in
+#   production mode. First boot generates a random admin
+#   password and prints it once in the log ("First login:
+#   generated admin password, shown once ..."), for
+#   admin@solidping.io; the first login forces a password
+#   change. "solidpass" exists in the source only for the
+#   test/demo run modes and is never reached here.
+#   SP_ADMIN_PASSWORD is NOT set in this package (F10).
+#   LAN-only use; put a reverse proxy with authentication
+#   in front before exposing it beyond your LAN. Disclosed
+#   in all 26 langs.
+# - Telemetry (C8): none by default. PostHog analytics is
+#   off without a project API key (no client, no JS, zero
+#   requests), Sentry is off without a DSN, OpenTelemetry
+#   is off by default. The sample checks (which would
+#   contact google.com, github.com, solidping.io and the
+#   DNS record of cloudflare.com on first boot) are
+#   switched OFF here with SP_SAMPLE_CHECKS=false, so the
+#   server makes no calls until the admin adds checks or
+#   notification targets. The headless-Chrome browser
+#   checks need a separate service and are NOT configured.
+# - /tmp is intentionally NOT bind-mounted: the image's own
+#   /tmp stays writable for SQLite temp files even if a TOS
+#   /tmp volume were root-owned in the review lab.
+# - Healthcheck: the image ships a HEALTHCHECK (the binary
+#   itself calling its own /api/mgmt/health over loopback:
+#   30s/5s/20s/3). The compose healthcheck repeats the
+#   same probe with the same values. No exemption is
+#   needed: the binary IS the probe tool.
+# ============================================================
+version: "3.8"
+
+services:
+  __APP_ID__:
+    image: fclairamb/solidping:0.75.0
+    container_name: __APP_ID__
+    hostname: solidping
+    restart: unless-stopped
+    user: "65532:65532"
+    environment:
+      - TZ=UTC
+      - SP_SAMPLE_CHECKS=false
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/data
+    ports:
+      - "19687:4000"
+    # No entrypoint override: the stock ENTRYPOINT
+    # ["/app/solidping", "serve"] runs unchanged. The image
+    # is distroless (no shell), so no wrapper is possible;
+    # the D18 residual risk is documented in
+    # research/terramaster-apps-1072.md section 4 (the
+    # binary fails fast at startup when /data is not
+    # writable, and the package relies on the TOS
+    # installer's chown, Loki #107 precedent).
+    # Healthcheck: same probe as the image's built-in
+    # HEALTHCHECK (the binary calling its own
+    # /api/mgmt/health over loopback, 30s/5s/20s/3).
+    # /api/mgmt/health is public on its loopback listener
+    # and returns 200 when healthy, 503 while shutting
+    # down. No exemption is needed: the binary itself is
+    # the probe tool.
+    healthcheck:
+      test: ["CMD", "/app/solidping", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+x-app-meta:
+  web:
+    port: 19687
+    protocol: http
